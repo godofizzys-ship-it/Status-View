@@ -2,9 +2,9 @@
   "name": "botplug-gtp-status-bot",
   "version": "1.0.0",
   "type": "module",
-  "main": "students.js",
+  "main": "botplug.js",
   "scripts": {
-    "start": "node students.js"
+    "start": "node botplug.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.0",
