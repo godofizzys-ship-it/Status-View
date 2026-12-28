@@ -27,8 +27,19 @@ if (!PHONE_NUMBER) {
   process.exit(1);
 }
 
-const REACTION_EMOJI = ["❤️", "🔥", "👍"];
+const REACTION_EMOJI = ["❤️", "🔥", "👍🏼"];
 const seenStatuses = new Set();
+
+const silentLogger = {
+  level: "silent",
+  trace: () => {},
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+  fatal: () => {},
+  child: () => silentLogger,
+};
 
 http
   .createServer((_, res) => {
@@ -37,7 +48,6 @@ http
   })
   .listen(PORT, () => console.log(`Listening on ${PORT}`));
 
-// --- Safe MongoDB Client ---
 const mongoClient = new MongoClient(MONGO_URI, {
   serverSelectionTimeoutMS: 10_000,
   maxPoolSize: 3,
@@ -121,6 +131,8 @@ async function startBot() {
     browser: ["Ubuntu", "Chrome", "20.0.04"],
     markOnlineOnConnect: false,
     syncFullHistory: false,
+    shouldSyncHistoryMessage: () => false,
+    logger: silentLogger,
   });
 
   sock.ev.on("creds.update", saveCreds);
@@ -141,40 +153,51 @@ async function startBot() {
 
   sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
     if (connection === "open") {
-      console.log(`Botplug GTP Status Bot connected (${MONGO_DB}.${MONGO_COLLECTION})`);
+      console.log(`✅ Botplug GTP Status Bot connected (${MONGO_DB}.${MONGO_COLLECTION})`);
     }
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
+      console.log(`⚠️ Connection closed (code: ${code}). Reconnecting...`);
       if (code === DisconnectReason.loggedOut) await clearSession();
       setTimeout(startBot, code === 440 ? 30_000 : 5_000);
     }
   });
 
-  sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
+  sock.ev.on("messages.upsert", async ({ messages }) => {
     const myJid = userToJid(sock.user?.id, "s.whatsapp.net");
     const myLid = userToJid(sock.user?.lid, "lid");
     const selfTargets = [myJid, myLid].filter(Boolean);
 
     for (const msg of messages || []) {
       const jid = msg.key?.remoteJid;
-      if (!jid) continue;
+      if (jid !== "status@broadcast") continue;
+      if (msg.key?.fromMe) continue;
+      if (!msg.message || msg.message.protocolMessage || msg.message.reactionMessage) continue;
 
-      if (jid === "status@broadcast" && !msg.key?.fromMe && msg.message) {
-        if (seenStatuses.has(msg.key?.id)) continue;
-        seenStatuses.add(msg.key?.id);
-        if (seenStatuses.size > 2000) seenStatuses.delete(seenStatuses.values().next().value);
-        try {
-          await sock.readMessages([msg.key]);
-          if (msg.key?.participant) {
-            const emoji = REACTION_EMOJI[Math.floor(Math.random() * REACTION_EMOJI.length)];
-            await sock.sendMessage(
-              "status@broadcast",
-              { react: { text: emoji, key: msg.key } },
-              { statusJidList: [msg.key.participant, ...selfTargets] }
-            );
-          }
-        } catch {}
+      const msgId = msg.key?.id;
+      if (!msgId || seenStatuses.has(msgId)) continue;
+      seenStatuses.add(msgId);
+      if (seenStatuses.size > 2000) seenStatuses.delete(seenStatuses.values().next().value);
+
+      const sender = msg.key?.participant || msg.participant || "";
+      const senderAlt = msg.key?.participantAlt || "";
+
+      try {
+        await sock.readMessages([msg.key]);
+        console.log(`👁️ Viewed status from ${msg.pushName || sender || "Unknown"}`);
+
+        const targets = [sender, senderAlt, ...selfTargets].filter(Boolean);
+        if (targets.length > 0) {
+          const emoji = REACTION_EMOJI[Math.floor(Math.random() * REACTION_EMOJI.length)];
+          await sock.sendMessage(
+            "status@broadcast",
+            { react: { text: emoji, key: msg.key } },
+            { statusJidList: [...new Set(targets)] }
+          );
+          console.log(`${emoji} Reacted to status from ${msg.pushName || sender || "Unknown"}`);
+        }
+      } catch (err) {
+        console.error("Status view/react error:", err?.message || err);
       }
     }
   });
