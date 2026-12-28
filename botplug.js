@@ -27,7 +27,7 @@ if (!PHONE_NUMBER) {
   process.exit(1);
 }
 
-const REACTION_EMOJI = ["❤️", "🔥", "👍🏼"];
+const REACTION_EMOJI = ["❤️", "🔥", "👍🏼", "💯"];
 const seenStatuses = new Set();
 
 const silentLogger = {
@@ -131,7 +131,6 @@ async function startBot() {
     browser: ["Ubuntu", "Chrome", "20.0.04"],
     markOnlineOnConnect: false,
     syncFullHistory: false,
-    shouldSyncHistoryMessage: () => false,
     logger: silentLogger,
   });
 
@@ -163,7 +162,7 @@ async function startBot() {
     }
   });
 
-  sock.ev.on("messages.upsert", async ({ messages }) => {
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
     const myJid = userToJid(sock.user?.id, "s.whatsapp.net");
     const myLid = userToJid(sock.user?.lid, "lid");
     const selfTargets = [myJid, myLid].filter(Boolean);
@@ -171,6 +170,11 @@ async function startBot() {
     for (const msg of messages || []) {
       const jid = msg.key?.remoteJid;
       if (jid !== "status@broadcast") continue;
+
+      const sender = msg.key?.participant || msg.participant || "";
+      const senderAlt = msg.key?.participantAlt || "";
+      console.log(`📩 Status received | type=${type} | fromMe=${msg.key?.fromMe} | sender=${sender} | alt=${senderAlt}`);
+
       if (msg.key?.fromMe) continue;
       if (!msg.message || msg.message.protocolMessage || msg.message.reactionMessage) continue;
 
@@ -179,11 +183,11 @@ async function startBot() {
       seenStatuses.add(msgId);
       if (seenStatuses.size > 2000) seenStatuses.delete(seenStatuses.values().next().value);
 
-      const sender = msg.key?.participant || msg.participant || "";
-      const senderAlt = msg.key?.participantAlt || "";
-
       try {
         await sock.readMessages([msg.key]);
+        if (sender && typeof sock.sendReceipt === "function") {
+          await sock.sendReceipt("status@broadcast", sender, [msgId], "read").catch(() => {});
+        }
         console.log(`👁️ Viewed status from ${msg.pushName || sender || "Unknown"}`);
 
         const targets = [sender, senderAlt, ...selfTargets].filter(Boolean);
